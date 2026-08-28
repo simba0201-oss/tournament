@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>토너먼트 대진표</title>
+<style>
+  :root{
+    --bg:#FFFFFF; --panel:#E7F0FA; --line:#B9D2EA;
+    --chalk:#16324F; --dim:#5B7A99; --warn:#1D6FD1;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    background:var(--bg);color:var(--chalk);
+    font-family:"Pretendard","Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;
+    min-height:100vh;display:flex;flex-direction:column;align-items:center;
+    padding:24px 16px 48px;
+  }
+  h1{font-size:1.4rem;letter-spacing:.05em;margin-bottom:4px}
+  .sub{color:var(--dim);font-size:.85rem;margin-bottom:24px}
+  .screen{width:100%;max-width:1100px;display:none}
+  .screen.active{display:block}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px;margin-bottom:16px;box-shadow:0 2px 8px rgba(29,111,209,.08)}
+  label{display:block;font-size:.8rem;color:var(--dim);margin-bottom:6px}
+  textarea{
+    width:100%;background:var(--bg);border:1px solid var(--line);border-radius:8px;
+    color:var(--chalk);padding:10px 12px;font-size:1rem;font-family:inherit;
+    min-height:160px;resize:vertical;
+  }
+  textarea:focus{outline:2px solid var(--warn);outline-offset:1px}
+  button{
+    background:var(--chalk);color:var(--bg);border:none;border-radius:10px;
+    padding:12px 20px;font-size:1rem;font-weight:700;cursor:pointer;font-family:inherit;
+  }
+  button:focus-visible{outline:3px solid var(--warn);outline-offset:2px}
+  button.ghost{background:transparent;color:var(--dim);border:1px solid var(--line)}
+  .bottomBar{display:flex;gap:10px;justify-content:center;margin-top:8px}
+  .checkRow{display:flex;align-items:center;gap:8px;margin-top:12px;color:var(--dim);font-size:.85rem}
+  h2{font-size:1.05rem;margin-bottom:14px;color:var(--warn);letter-spacing:.04em}
+
+  .bracket{display:flex;flex-direction:column-reverse;gap:26px;overflow-x:auto;padding-bottom:8px}
+  .round{display:flex;flex-direction:column;gap:10px;min-width:min-content}
+  .roundLabel{text-align:center;color:var(--warn);font-size:1.7rem;font-weight:800;letter-spacing:.06em}
+  .matches{display:flex;justify-content:space-around;gap:14px}
+  .match{background:#1A5DAB;border:1px solid #134A8A;border-radius:12px;overflow:hidden;flex:1;min-width:210px;max-width:340px}
+  .slot{display:block;width:100%;text-align:left;background:transparent;color:#fff;
+    border:none;border-radius:0;padding:14px 18px;font-size:1.9rem;font-weight:700;cursor:pointer}
+  .slot+.slot{border-top:1px solid rgba(255,255,255,.25)}
+  .slot:disabled{color:rgba(255,255,255,.55);cursor:default}
+  .slot.win{background:#FFC93C;color:#16324F}
+  .slot small{display:block;color:inherit;opacity:.75;font-size:1.05rem;font-weight:400;margin-top:2px}
+  .byeBadge{background:var(--panel);border:1px solid var(--line);border-radius:10px;
+    padding:12px 16px;font-size:1.3rem;font-weight:700;color:var(--chalk);text-align:center}
+  .byeBadge b{color:var(--warn)}
+  .champion{text-align:center;font-size:1.3rem;padding:18px;background:var(--panel);
+    border:1px solid var(--warn);border-radius:12px;margin-bottom:16px}
+</style>
+</head>
+<body>
+<h1>토너먼트 대진표</h1>
+<p class="sub">개인전·팀전 어디에나 — 이름을 누르면 다음 라운드로 진출합니다</p>
+
+<section id="setupScreen" class="screen active">
+  <div class="card">
+    <label for="entries">참가자 입력 (한 줄에 하나, 3~64개)</label>
+    <textarea id="entries" placeholder="개인전: 이름만 한 줄씩
+김하늘
+이준
+
+팀전: 팀명 뒤에 콜론(:)으로 명단 추가 가능
+드래곤즈: 김하늘, 이준, 박서연"></textarea>
+    <div class="checkRow"><input type="checkbox" id="shuffleChk" checked><label for="shuffleChk" style="margin:0">무작위 추첨</label></div>
+    <button class="ghost" id="resumeBtn" style="margin-top:12px;width:100%" hidden>지난 대진표 이어하기</button>
+  </div>
+  <div class="bottomBar">
+    <button id="buildBtn">대진표 생성</button>
+  </div>
+</section>
+
+<section id="bracketScreen" class="screen">
+  <div class="champion" id="championBox" hidden></div>
+  <div class="card">
+    <h2>대진표</h2>
+    <div class="bracket" id="bracketArea"></div>
+  </div>
+  <div class="bottomBar">
+    <button class="ghost" id="backBtn">새 대진표 만들기</button>
+  </div>
+</section>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const LS_KEY = "tourneyBracket";
+let tourney = null; // {rounds:[[{a,b,winner}]], members:{name:"멤버 문자열"}}
+const escapeHtml = s => s.replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+function buildBracket(names){
+  let size = 2;
+  while(size < names.length) size *= 2;
+  const rounds = [];
+  const r1 = [];
+  const byes = size - names.length;
+  let idx = 0;
+  for(let m=0; m<size/2; m++){
+    if(m < byes){ r1.push({a:names[idx++], b:null, winner:null}); }
+    else{ r1.push({a:names[idx++], b:names[idx++], winner:null}); }
+  }
+  rounds.push(r1);
+  let cnt = size/2;
+  while(cnt > 1){ cnt/=2; rounds.push(Array.from({length:cnt},()=>({a:null,b:null,winner:null}))); }
+  r1.forEach((match,m)=>{ if(match.b===null) advance(rounds, 0, m, match.a); });
+  return rounds;
+}
+function advance(rounds, r, m, name){
+  rounds[r][m].winner = name;
+  if(r+1 < rounds.length){
+    const nm = rounds[r+1][Math.floor(m/2)];
+    if(m%2===0) nm.a = name; else nm.b = name;
+  }
+}
+function setWinner(r, m, name){
+  const match = tourney.rounds[r][m];
+  if(!name || match.winner===name || !match.a || !match.b) return;
+  if(r+1 < tourney.rounds.length){
+    const nm = tourney.rounds[r+1][Math.floor(m/2)];
+    if(nm.winner){ alert("다음 라운드 결과가 이미 기록되어 변경할 수 없어요."); return; }
+  }
+  advance(tourney.rounds, r, m, name);
+  save();
+  render();
+}
+function save(){ try{ localStorage.setItem(LS_KEY, JSON.stringify(tourney)); }catch(e){} }
+function roundLabel(r, total){
+  const size = Math.pow(2, total - r);
+  return size===2 ? "결승" : size===4 ? "준결승" : size+"강";
+}
+function render(){
+  const total = tourney.rounds.length;
+  $("bracketArea").innerHTML = tourney.rounds.map((round,r)=>{
+    const byeNames = r===0 ? round.filter(m=>m.b===null).map(m=>m.a) : [];
+    const visible = r===0 ? round.filter(m=>m.b!==null) : round;
+    const matches = visible.map(match=>{
+      const m = round.indexOf(match);
+      const slot = name=>{
+        if(name===null) return `<button class="slot" disabled>대기</button>`;
+        const win = match.winner===name ? " win" : "";
+        const mem = tourney.members[name] ? `<small>${escapeHtml(tourney.members[name])}</small>` : "";
+        return `<button class="slot${win}" data-r="${r}" data-m="${m}" data-name="${escapeHtml(name)}">${escapeHtml(name)}${mem}</button>`;
+      };
+      return `<div class="match">${slot(match.a)}${slot(match.b)}</div>`;
+    }).join("");
+    const byeBadge = byeNames.length
+      ? `<div class="byeBadge"><b>부전승 진출</b> · ${byeNames.map(escapeHtml).join(", ")}</div>` : "";
+    return `<div class="round"><div class="roundLabel">${roundLabel(r,total)}</div><div class="matches">${matches}</div>${byeBadge}</div>`;
+  }).join("");
+  const final = tourney.rounds[total-1][0];
+  $("championBox").hidden = !final.winner;
+  if(final.winner) $("championBox").innerHTML = `🏆 우승: <b style="color:var(--warn)">${escapeHtml(final.winner)}</b>`;
+}
+
+$("bracketArea").addEventListener("click", e=>{
+  const slot = e.target.closest(".slot[data-name]");
+  if(slot) setWinner(+slot.dataset.r, +slot.dataset.m, slot.dataset.name);
+});
+
+$("buildBtn").addEventListener("click", ()=>{
+  const members = {};
+  const names = $("entries").value.split("\n").map(line=>{
+    const [name, mem] = line.split(":");
+    const n = (name||"").trim();
+    if(n && mem?.trim()) members[n] = mem.trim();
+    return n;
+  }).filter(Boolean);
+  if(names.length < 3 || names.length > 64){ alert("참가자를 3~64개 사이로 입력해주세요."); return; }
+  if(new Set(names).size !== names.length){ alert("이름이 중복됐어요. 서로 다르게 입력해주세요."); return; }
+  if($("shuffleChk").checked){
+    for(let i=names.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [names[i],names[j]]=[names[j],names[i]]; }
+  }
+  tourney = {rounds: buildBracket(names), members};
+  save();
+  render();
+  show("bracketScreen");
+});
+
+$("resumeBtn").addEventListener("click", ()=>{
+  try{
+    tourney = JSON.parse(localStorage.getItem(LS_KEY));
+    if(!tourney?.rounds){ alert("저장된 대진표가 없어요."); return; }
+    render();
+    show("bracketScreen");
+  }catch(e){ alert("저장된 대진표를 불러오지 못했어요."); }
+});
+$("backBtn").addEventListener("click", ()=>show("setupScreen"));
+
+function show(id){
+  document.querySelectorAll(".screen").forEach(s=>s.classList.remove("active"));
+  $(id).classList.add("active");
+}
+if(localStorage.getItem(LS_KEY)) $("resumeBtn").hidden = false;
+</script>
+</body>
+</html>
